@@ -1,12 +1,9 @@
-# PhyloVAE encoding: unrooted binary trees on N leaves ↔ integer vectors of length N−3.
-# Both directions O(N). This is section 3.2 of the paper only; the VAE is not implemented.
+# PhyloVAE encoding: unrooted binary trees on N leaves to integer vectors of length N-3,
+# and back. Both directions O(N). Integer encoding only (section 3.2 of the paper);
+# the VAE is not implemented.
 #
-# Build τ₃ on leaves 1,2,3 around an unlabelled node r, then add leaf n+1 by splitting the
-# parent edge of the node indexed s[n−2]. Leaves are indexed 1..N, internal nodes N+1..2N−3
-# in creation order, and r is never indexed — hence N−3 indexed internal nodes, not N−2.
-#
-# Reference: Xie, Richman, Gao, Matsen IV, Zhang, "PhyloVAE: unsupervised learning of
-# phylogenetic trees via variational autoencoders", ICLR 2025, section 3.2.
+# Indexing: leaves are 1..N, internal nodes N+1..2N-3 in creation order. The node r that
+# joins the first three leaves is never indexed, hence N-3 indexed internal nodes.
 
 using PhyloNetworks, Random
 
@@ -52,7 +49,7 @@ function phylovae_random_code(n::Int; rng::Random.AbstractRNG = Random.default_r
     n >= 4 || throw(ArgumentError("requires at least 4 leaves, got $n"))
     s = Vector{Int}(undef, n - 3)
     for k in 1:(n - 3)
-        v = rand(rng, 1:(2k + 1))        # 2k+1 = 2(k+2)−3 choices at this step
+        v = rand(rng, 1:(2k + 1))        # 2k+1 = 2(k+2)-3 choices at this step
         s[k] = v <= k + 2 ? v : n + v - k - 2
     end
     return s
@@ -83,8 +80,8 @@ function _pv_build(s::AbstractVector{Int})
 
     for k in 1:(N - 3)
         v = s[k]
-        t = N + k                       # new internal node, index N+n−2 with n = k+2
-        l = k + 3                       # new leaf
+        t = N + k                       # new internal node, index N+n-2 with n = k+2
+        l = k + 3                       # leaves 1,2,3 are placed above, so step k takes k+3
         p = par[v]
         if c1[p] == v
             c1[p] = t
@@ -121,9 +118,10 @@ end
 
 
 # Encode, in two passes:
-#   1. postorder: cf = min leaf below; an internal node ≠ r is indexed N + max(children cf) − 3,
-#      because it was created when that leaf arrived and split the path below it
-#   2. for n = N−1 down to 3: s[n−2] = index of leaf n+1's sister, then prune leaf n+1
+#   1. postorder: cf = min leaf below; an internal node other than r is indexed
+#      N + max(children cf) - 3, because it was created when that leaf arrived and
+#      split the path below it
+#   2. for n = N-1 down to 3: s[n-2] = index of leaf n+1's sister, then prune leaf n+1
 function _pv_code(par::Vector{Int}, c1::Vector{Int}, c2::Vector{Int}, c3::Vector{Int},
                   lab::Vector{Int}, root::Int, N::Int)
     A = length(c1)
@@ -200,7 +198,7 @@ julia> sort(tiplabels(phylovae_decode([1, 2]; taxa = ["A","B","C","D","E"])))
 """
 function phylovae_decode(s::AbstractVector{Int};
                          taxa::AbstractVector{<:AbstractString} = string.(1:(length(s) + 3)))
-    length(s) >= 1 || throw(ArgumentError("requires a code of length at least 1 (n ≥ 4)"))
+    length(s) >= 1 || throw(ArgumentError("requires a code of length at least 1 (n >= 4)"))
     _, c1, c2, c3, lab, r, N = _pv_build(s)
     length(taxa) == N ||
         throw(ArgumentError("got $(length(taxa)) taxon names for $N leaves"))
@@ -209,7 +207,7 @@ function phylovae_decode(s::AbstractVector{Int};
 end
 
 
-# Iterative Newick writer. Sentinels on the stack: 0 = comma, −1 = closing paren.
+# Iterative Newick writer. Sentinels on the stack: 0 = comma, -1 = closing paren.
 # r is written as a trifurcation, so the output is unrooted.
 function _pv_newick(c1::Vector{Int}, c2::Vector{Int}, c3::Vector{Int}, lab::Vector{Int},
                     root::Int, taxa::AbstractVector{<:AbstractString})
@@ -275,10 +273,11 @@ function phylovae_encode(tree::HybridNetwork)
 end
 
 
-# HybridNetwork -> flat arrays, rooted at r = the node where the paths to leaves 1, 2 and 3 meet.
+# HybridNetwork -> flat arrays, rooted at r, where the paths to leaves 1, 2 and 3 meet.
 function _pv_root(net::HybridNetwork)
     net.numhybrids == 0 || throw(ArgumentError(
-        "phylovae_encode expects a tree, but this network has $(net.numhybrids) reticulation(s)"))
+        "phylovae_encode expects a tree, but this network has " *
+        "$(net.numhybrids) reticulation(s)"))
 
     work = deepcopy(net)
     removedegree2nodes!(work)         # drop the Newick root, so the input's rooting is ignored
