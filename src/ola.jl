@@ -1,22 +1,21 @@
-# OLA (ordered leaf attachment): rooted binary trees on n leaves ↔ integer vectors of
-# length n−1. Both directions O(n).
+# OLA (ordered leaf attachment): rooted binary trees on n leaves to 
+# integer vectors of length n-1, and back. Both directions O(n).
 #
-# Indexing: the paper is 0-based; here leaves are 1..n and internal nodes −1..−(n−1).
-#   So a[1] = 1, the valid set is −i < a[i] ≤ i (a[i] ≠ 0), and a node's name is −(CS − 1).
-#   Internal node −i is stored at array index n+i (see _ola_idx).
-#
-# Reference: Richman, Zhang, Matsen, "Vector encoding of phylogenetic trees by
-# ordered leaf attachment".
+# Indexing: the paper is 0-based; here leaves are 1..n and internal nodes -1..-(n-1),
+# so a[1] = 1. The rule that names the internal nodes is at _ola_code.
+
+
 
 using PhyloNetworks, Random
 
+# Leaf x is stored at array index x; internal node -i at index n+i.
 _ola_idx(x::Int, n::Int) = x > 0 ? x : n - x
 
 
 """
     ola_isvalid(a) -> Bool
 
-Check whether `a` is a valid OLA code, i.e. `-i < a[i] ≤ i` and `a[i] ≠ 0` for every `i`.
+Check whether `a` is a valid OLA code, i.e. `-i < a[i] <= i` and `a[i] != 0` for every `i`.
 
 # Example
 ```jldoctest
@@ -46,7 +45,7 @@ function ola_random_code(n::Int; rng::Random.AbstractRNG = Random.default_rng())
     n >= 3 || throw(ArgumentError("requires at least 3 leaves, got $n"))
     a = Vector{Int}(undef, n - 1)
     for i in 1:(n - 1)
-        v = rand(rng, 1:(2i - 1))           # 2i−1 choices: leaves 1..i, internal −1..−(i−1)
+        v = rand(rng, 1:(2i - 1))      # 2i-1 choices: leaves 1..i, internal -1..-(i-1)
         a[i] = v <= i ? v : i - v
     end
     return a
@@ -56,10 +55,10 @@ end
 # Trees are kept as flat arrays: par, c1, c2 (children), lab (leaf label, 0 if internal).
 # A node is a leaf iff c1[v] == 0.
 
-# Decode: at step i, insert node −i on the parent edge of a[i] and hang leaf i+1 below it.
+# Decode: at step i, insert node -i on the parent edge of a[i] and hang leaf i+1 below it.
 function _ola_build(a::AbstractVector{Int})
     ola_isvalid(a) || throw(ArgumentError("not a valid OLA code: $a"))
-    n = length(a) + 1
+    n = length(a) + 1                   # number of leaves, since the OLA code has length n-1
     N = 2n - 1
 
     par = zeros(Int, N)
@@ -70,14 +69,14 @@ function _ola_build(a::AbstractVector{Int})
         lab[v] = v
     end
 
-    root = n + 1                        # start from −1(leaf 1, leaf 2), since a[1] = 1
+    root = n + 1                        # start from -1 (leaf 1, leaf 2), since a[1] = 1
     c1[root], c2[root] = 1, 2
     par[1] = par[2] = root
 
     for i in 2:(n - 1)
         v = _ola_idx(a[i], n)
-        w = n + i                       # new node −i
-        l = i + 1                       # new leaf
+        w = n + i                       # new node -i
+        l = i + 1                       # leaf 1 and 2 are placed above, so step i takes i+1
         p = par[v]
         if p == 0
             root = w
@@ -112,9 +111,11 @@ function _ola_postorder(c1::Vector{Int}, c2::Vector{Int}, root::Int)
 end
 
 
-# Encode, in two passes:
-#   1. postorder: clade-founder CF = min leaf below; name = −(max of children's CF − 1)
-#   2. for i = n−1 down to 1: a[i] = label of leaf i+1's sister, then prune leaf i+1
+# Encode = decode run backwards: for i = n-1 down to 1, leaf i+1 was attached next to
+# node a[i], so a[i] is its sister; record it, then prune leaf i+1 and its parent.
+# A sister may be an internal node, which has no name in the input tree, so a first
+# pass names them: with cf[v] = smallest leaf label below v, node -i has children
+# with cf i+1 and cf <= i, hence name = -(max children's cf - 1).
 function _ola_code(par::Vector{Int}, c1::Vector{Int}, c2::Vector{Int},
                    lab::Vector{Int}, root::Int, n::Int)
     N = length(c1)
@@ -182,8 +183,9 @@ julia> sort(tiplabels(ola_decode([1, -1, 2, -3]; taxa = ["A","B","C","D","E"])))
  "E"
 ```
 """
-function ola_decode(a::AbstractVector{Int}; taxa::AbstractVector{<:AbstractString} = string.(1:(length(a) + 1)))
-    length(a) >= 2 || throw(ArgumentError("requires a code of length at least 2 (n ≥ 3)"))
+function ola_decode(a::AbstractVector{Int};
+                    taxa::AbstractVector{<:AbstractString} = string.(1:(length(a) + 1)))
+    length(a) >= 2 || throw(ArgumentError("requires a code of length at least 2 (n >= 3)"))
     _, c1, c2, lab, root, n = _ola_build(a)
     length(taxa) == n ||
         throw(ArgumentError("got $(length(taxa)) taxon names for $n leaves"))
@@ -192,7 +194,7 @@ function ola_decode(a::AbstractVector{Int}; taxa::AbstractVector{<:AbstractStrin
 end
 
 
-# Iterative Newick writer. Sentinels on the stack: 0 = comma, −1 = closing paren.
+# Iterative Newick writer. Sentinels on the stack: 0 = comma, -1 = closing paren.
 function _ola_newick(c1::Vector{Int}, c2::Vector{Int}, lab::Vector{Int}, root::Int,
                      taxa::AbstractVector{<:AbstractString})
     io = IOBuffer()
@@ -304,24 +306,24 @@ function _ola_root(net::HybridNetwork, outgroup::Union{Symbol,AbstractString})
     ogname = outgroup === :first ? taxa[1] : String(outgroup)
     haskey(leafnum, ogname) ||
         throw(ArgumentError("outgroup \"$ogname\" is not a taxon of this tree"))
-    ℓ = findfirst(==(leafnum[ogname]), lab0)
+    og = findfirst(==(leafnum[ogname]), lab0)
 
     N = V + 1
-    R = N                             # new root, on the pendant edge of ℓ
+    R = N                             # new root, on the pendant edge of og
     par = zeros(Int, N)
     c1  = zeros(Int, N)
     c2  = zeros(Int, N)
     lab = zeros(Int, N)
     lab[1:V] .= lab0
 
-    nb = only(adj[ℓ])
-    c1[R], c2[R] = ℓ, nb
-    par[ℓ] = R
+    nb = only(adj[og])
+    c1[R], c2[R] = og, nb
+    par[og] = R
     par[nb] = R
 
     # `from` tracks the adjacency neighbour we came from; par[nb] is R, which is not in adj
     from = zeros(Int, V)
-    from[nb] = ℓ
+    from[nb] = og
     stack = [nb]
     while !isempty(stack)
         u = pop!(stack)
